@@ -37,6 +37,7 @@
   let session = JSON.parse(localStorage.getItem("th_session") || "null");
   let adminCache = { teachers: [], students: [] };
   let teacherStudentsCache = [];
+  let publicTeachersList = [];
 
   function showToast(msg, isError = false) {
     const box = document.getElementById("toastBox");
@@ -76,8 +77,8 @@
     const sub = document.getElementById("headerSubtitle");
     if (!session) {
       logoutBtn.classList.add("hidden");
-      sub.textContent = "Login to continue";
-      renderLoginView();
+      sub.textContent = "Login ya New ID Create karein";
+      renderAuthView("login");
       return;
     }
     logoutBtn.classList.remove("hidden");
@@ -93,15 +94,42 @@
     }
   }
 
-  // ==================== LOGIN & FORGOT PASSWORD ====================
-  function renderLoginView(showForgot = false) {
+  // ==================== LOGIN, SELF SIGNUP & FORGOT PASSWORD ====================
+  async function loadPublicTeachersForSignup() {
+    try {
+      const data = await api("/public/teachers");
+      publicTeachersList = data.teachers || [];
+      const sel = document.getElementById("regStudentTeacher");
+      if (sel) {
+        sel.innerHTML = publicTeachersList.length === 0
+          ? `<option value="">Pehle koi Teacher ID banayein</option>`
+          : `<option value="">-- Apna Teacher chunein --</option>` +
+            publicTeachersList.map(t => `<option value="${t.id}">${t.name} (${t.subject || "Teacher"})</option>`).join("");
+      }
+    } catch (_) {}
+  }
+
+  function renderAuthView(mode = "login") {
     const el = document.getElementById("appContent");
-    if (!showForgot) {
+    const tabCls = (active) => active
+      ? "flex-1 py-2 text-xs font-bold rounded-lg bg-indigo-600 text-white"
+      : "flex-1 py-2 text-xs font-semibold rounded-lg text-gray-600 hover:bg-gray-100";
+
+    const switcher = `
+      <div class="bg-gray-100 p-1 rounded-xl flex gap-1 mb-4">
+        <button onclick="renderAuthView('login')" class="${tabCls(mode === 'login')}">Login</button>
+        <button onclick="renderAuthView('signup-teacher')" class="${tabCls(mode === 'signup-teacher')}">New Teacher ID</button>
+        <button onclick="renderAuthView('signup-student')" class="${tabCls(mode === 'signup-student')}">New Student ID</button>
+      </div>
+    `;
+
+    if (mode === "login") {
       el.innerHTML = `
-        <div class="space-y-4 mt-2">
-          <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-4">
+        <div class="space-y-4">
+          ${switcher}
+          <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-3.5">
             <h2 class="font-bold text-indigo-950 text-base">Sign In</h2>
-            <p class="text-xs text-indigo-700 mt-0.5">Super Admin, Teacher, ya Student ID/Phone se login karein</p>
+            <p class="text-xs text-indigo-700 mt-0.5">Admin ID ya Teacher/Student Phone + Password daalein</p>
           </div>
           <form onsubmit="handleLogin(event)" class="space-y-3">
             <div>
@@ -119,37 +147,70 @@
             </button>
           </form>
           <div class="text-center pt-1">
-            <button onclick="renderLoginView(true)" class="text-xs font-semibold text-indigo-600 hover:underline">
+            <button onclick="renderAuthView('forgot')" class="text-xs font-semibold text-indigo-600 hover:underline">
               Forgot Password? Reset karein
             </button>
           </div>
         </div>
       `;
-    } else {
+    } else if (mode === "signup-teacher") {
       el.innerHTML = `
-        <div class="space-y-4 mt-2">
+        <div class="space-y-3">
+          ${switcher}
+          <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5">
+            <h2 class="font-bold text-emerald-950 text-base">Create Teacher ID</h2>
+            <p class="text-xs text-emerald-800 mt-0.5">Apna ID (Phone) aur Password banayein — Admin mein visible hoga</p>
+          </div>
+          <form onsubmit="handleTeacherSignup(event)" class="space-y-2.5">
+            <input id="regTName" type="text" required placeholder="Teacher Full Name" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regTSubject" type="text" placeholder="Subject / Batch (e.g. Maths, Science)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regTPhone" type="text" required placeholder="Phone Number (Login ID)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regTPass" type="text" required placeholder="Create Password" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">
+              Create Teacher Account & Login
+            </button>
+          </form>
+        </div>
+      `;
+    } else if (mode === "signup-student") {
+      el.innerHTML = `
+        <div class="space-y-3">
+          ${switcher}
+          <div class="bg-sky-50 border border-sky-200 rounded-2xl p-3.5">
+            <h2 class="font-bold text-sky-950 text-base">Create Student ID</h2>
+            <p class="text-xs text-sky-800 mt-0.5">Apna Teacher chunein aur apni Login ID (Phone) + Password banayein</p>
+          </div>
+          <form onsubmit="handleStudentSignup(event)" class="space-y-2.5">
+            <select id="regStudentTeacher" required class="w-full border rounded-xl px-3 py-2 text-sm bg-white">
+              <option value="">Teachers load ho rahe hain...</option>
+            </select>
+            <input id="regSName" type="text" required placeholder="Student Full Name" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regSClass" type="text" placeholder="Class / Batch (e.g. Class 10)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regSPhone" type="text" required placeholder="Phone Number (Login ID)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regSPass" type="text" required placeholder="Create Password" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <input id="regSTotalFee" type="number" min="0" placeholder="Total Fee (optional, ₹)" class="w-full border rounded-xl px-3 py-2 text-sm" />
+            <button type="submit" class="w-full bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2.5 rounded-xl text-sm">
+              Create Student Account & Login
+            </button>
+          </form>
+        </div>
+      `;
+      loadPublicTeachersForSignup();
+    } else if (mode === "forgot") {
+      el.innerHTML = `
+        <div class="space-y-4">
+          ${switcher}
           <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4">
             <h2 class="font-bold text-amber-950 text-base">Reset Password</h2>
             <p class="text-xs text-amber-800 mt-0.5">Registered phone number daal kar naya password set karein</p>
           </div>
           <form onsubmit="handleForgotPassword(event)" class="space-y-3">
-            <div>
-              <label class="block text-xs font-semibold text-gray-600 mb-1">Registered Phone Number</label>
-              <input id="fpPhone" type="text" required placeholder="10-digit mobile number"
-                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-gray-600 mb-1">New Password</label>
-              <input id="fpNewPass" type="text" required placeholder="Naya password likhein"
-                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm" />
-            </div>
+            <input id="fpPhone" type="text" required placeholder="Registered Phone Number" class="w-full border rounded-xl px-3.5 py-2.5 text-sm" />
+            <input id="fpNewPass" type="text" required placeholder="New Password" class="w-full border rounded-xl px-3.5 py-2.5 text-sm" />
             <button type="submit" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 rounded-xl text-sm">
               Update Password
             </button>
           </form>
-          <button onclick="renderLoginView(false)" class="w-full text-xs font-semibold text-gray-600 py-2">
-            ← Back to Login
-          </button>
         </div>
       `;
     }
@@ -168,6 +229,47 @@
     }
   }
 
+  async function handleTeacherSignup(e) {
+    e.preventDefault();
+    try {
+      const data = await api("/signup-teacher", "POST", {
+        name: document.getElementById("regTName").value.trim(),
+        subject: document.getElementById("regTSubject").value.trim(),
+        phone: document.getElementById("regTPhone").value.trim(),
+        password: document.getElementById("regTPass").value.trim(),
+      });
+      setSession({ role: "teacher", user: data.user });
+      showToast("Teacher ID ban gayi aur login ho gaya!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleStudentSignup(e) {
+    e.preventDefault();
+    try {
+      const teacher_id = Number(document.getElementById("regStudentTeacher").value || 0);
+      if (!teacher_id) {
+        showToast("Kripya pehle ek Teacher chunein.", true);
+        return;
+      }
+      const totalFee = Number(document.getElementById("regSTotalFee").value || 0);
+      const data = await api("/signup-student", "POST", {
+        teacher_id,
+        name: document.getElementById("regSName").value.trim(),
+        student_class: document.getElementById("regSClass").value.trim(),
+        phone: document.getElementById("regSPhone").value.trim(),
+        password: document.getElementById("regSPass").value.trim(),
+        monthly_fee: totalFee,
+        total_fee: totalFee,
+      });
+      setSession({ role: "student", user: data.user });
+      showToast("Student ID ban gayi aur login ho gaya!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   async function handleForgotPassword(e) {
     e.preventDefault();
     try {
@@ -175,7 +277,7 @@
       const new_password = document.getElementById("fpNewPass").value.trim();
       await api("/forgot-password", "POST", { phone, new_password });
       showToast("Password update ho gaya! Ab login karein.");
-      renderLoginView(false);
+      renderAuthView("login");
     } catch (err) {
       showToast(err.message, true);
     }
@@ -223,7 +325,7 @@
           <div id="adminTeacherDrilldown"></div>
 
           <div>
-            <h3 class="font-bold text-sm text-gray-800 mb-2">Teachers Directory (Click to view students)</h3>
+            <h3 class="font-bold text-sm text-gray-800 mb-2">All Teachers ID & Password (Click to see their students)</h3>
             <div class="space-y-2">
               ${adminCache.teachers.length === 0
                 ? `<p class="text-xs text-gray-500">Koi teacher add nahi hai abhi.</p>`
@@ -236,8 +338,8 @@
                             <span class="font-bold text-sm text-gray-900">${t.name}</span>
                             <span class="text-[11px] bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full font-semibold">${count} Students</span>
                           </div>
-                          <p class="text-xs text-gray-600 mt-1">
-                            ID/Phone: <strong class="text-gray-900">${t.phone}</strong> • Pass: <strong class="text-rose-700">${t.password}</strong>
+                          <p class="text-xs text-gray-700 mt-1">
+                            ID: <strong class="text-indigo-900">${t.phone}</strong> • Password: <strong class="text-rose-700">${t.password}</strong>
                           </p>
                           <p class="text-[11px] text-gray-400">${t.subject || "All Subjects"}</p>
                         </div>
@@ -251,25 +353,27 @@
           </div>
 
           <div class="pt-2">
-            <h3 class="font-bold text-sm text-gray-800 mb-2">All Students Credentials & Dues</h3>
+            <h3 class="font-bold text-sm text-gray-800 mb-2">All Students ID, Password & Dues</h3>
             <div class="space-y-2">
-              ${adminCache.students.map(s => {
-                const tObj = adminCache.teachers.find(t => t.id === s.teacher_id);
-                return `
-                  <div class="border border-gray-200 rounded-xl p-2.5 bg-gray-50 text-xs flex justify-between items-center">
-                    <div>
-                      <p class="font-bold text-gray-900">${s.name} <span class="font-normal text-gray-500">(${s.student_class || "Class"})</span></p>
-                      <p class="text-gray-600">Teacher: <strong>${tObj ? tObj.name : "-"}</strong></p>
-                      <p class="text-gray-700 mt-0.5">ID: <strong>${s.phone}</strong> | Pass: <strong class="text-rose-700">${s.password}</strong></p>
-                    </div>
-                    <div class="text-right">
-                      <span class="inline-block px-2 py-1 rounded-lg font-bold ${s.due_amount > 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">
-                        Due: ₹${s.due_amount}
-                      </span>
-                    </div>
-                  </div>
-                `;
-              }).join("")}
+              ${adminCache.students.length === 0
+                ? `<p class="text-xs text-gray-500">Koi student registered nahi hai abhi.</p>`
+                : adminCache.students.map(s => {
+                    const tObj = adminCache.teachers.find(t => t.id === s.teacher_id);
+                    return `
+                      <div class="border border-gray-200 rounded-xl p-2.5 bg-gray-50 text-xs flex justify-between items-center">
+                        <div>
+                          <p class="font-bold text-gray-900">${s.name} <span class="font-normal text-gray-500">(${s.student_class || "Class"})</span></p>
+                          <p class="text-gray-600">Teacher: <strong>${tObj ? tObj.name : "-"}</strong></p>
+                          <p class="text-gray-800 mt-0.5">ID: <strong class="text-indigo-900">${s.phone}</strong> | Password: <strong class="text-rose-700">${s.password}</strong></p>
+                        </div>
+                        <div class="text-right">
+                          <span class="inline-block px-2 py-1 rounded-lg font-bold ${s.due_amount > 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">
+                            Due: ₹${s.due_amount}
+                          </span>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
             </div>
           </div>
         </div>
@@ -295,7 +399,7 @@
               <div class="bg-white rounded-xl p-2.5 border border-indigo-100 text-xs flex justify-between items-center">
                 <div>
                   <p class="font-bold text-gray-900">${s.name}</p>
-                  <p class="text-gray-600">ID: <strong>${s.phone}</strong> • Pass: <strong class="text-rose-700">${s.password}</strong></p>
+                  <p class="text-gray-700">ID: <strong>${s.phone}</strong> • Password: <strong class="text-rose-700">${s.password}</strong></p>
                 </div>
                 <span class="font-bold ${s.due_amount > 0 ? "text-red-600" : "text-emerald-600"}">Due: ₹${s.due_amount}</span>
               </div>
@@ -389,7 +493,7 @@
                         <div class="flex items-start justify-between gap-2">
                           <div onclick="openTeacherStudentDetail(${s.id})" class="cursor-pointer flex-1">
                             <p class="font-bold text-sm text-gray-900 underline decoration-indigo-300">${s.name}</p>
-                            <p class="text-[11px] text-gray-500">${s.student_class || "Batch"} • ${s.phone}</p>
+                            <p class="text-[11px] text-gray-500">${s.student_class || "Batch"} • ID: ${s.phone} • Pass: ${s.password}</p>
                           </div>
                           <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${
                             s.due_amount > 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"
