@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tuition Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6; }
+    .app-shell { max-width: 480px; margin: 0 auto; min-height: 100vh; background: #ffffff; box-shadow: 0 0 30px rgba(0,0,0,0.08); }
+  </style>
+</head>
+<body>
+<div class="app-shell flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-indigo-600 text-white px-4 py-3.5 flex items-center justify-between sticky top-0 z-20">
+    <div>
+      <h1 class="font-bold text-lg leading-tight">Tuition Hub</h1>
+      <p id="headerSubtitle" class="text-xs text-indigo-100">Smart Attendance & Fee App</p>
+    </div>
+    <button id="logoutBtn" onclick="logout()" class="hidden bg-white/15 hover:bg-white/25 text-xs font-semibold px-3 py-1.5 rounded-lg">
+      Logout
+    </button>
+  </header>
+
+  <!-- Toast / Alert Banner -->
+  <div id="toastBox" class="hidden mx-4 mt-3 px-3.5 py-2.5 rounded-xl text-sm font-medium"></div>
+
+  <!-- Main Content Area -->
+  <main id="appContent" class="p-4 flex-1"></main>
+
+</div>
+
+<script>
+  const API_URL = "https://withered-morning-36ee.karan910aryan-2e2.workers.dev";
+  let session = JSON.parse(localStorage.getItem("th_session") || "null");
+  let adminCache = { teachers: [], students: [] };
+  let teacherStudentsCache = [];
+
+  function showToast(msg, isError = false) {
+    const box = document.getElementById("toastBox");
+    box.textContent = msg;
+    box.className = `mx-4 mt-3 px-3.5 py-2.5 rounded-xl text-sm font-medium ${
+      isError ? "bg-red-100 text-red-800 border border-red-200" : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+    }`;
+    box.classList.remove("hidden");
+    setTimeout(() => box.classList.add("hidden"), 3500);
+  }
+
+  async function api(path, method = "GET", body = null) {
+    const opts = { method, headers: { "Content-Type": "application/json" } };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(`${API_URL}${path}`, opts);
+    const data = await res.json();
+    if (!res.ok || data.success === false) {
+      throw new Error(data.error || "Request failed");
+    }
+    return data;
+  }
+
+  function setSession(data) {
+    session = data;
+    localStorage.setItem("th_session", JSON.stringify(data));
+    render();
+  }
+
+  function logout() {
+    session = null;
+    localStorage.removeItem("th_session");
+    render();
+  }
+
+  function render() {
+    const logoutBtn = document.getElementById("logoutBtn");
+    const sub = document.getElementById("headerSubtitle");
+    if (!session) {
+      logoutBtn.classList.add("hidden");
+      sub.textContent = "Login to continue";
+      renderLoginView();
+      return;
+    }
+    logoutBtn.classList.remove("hidden");
+    if (session.role === "admin") {
+      sub.textContent = "Super Admin • All Access";
+      renderAdminDashboard();
+    } else if (session.role === "teacher") {
+      sub.textContent = `Teacher: ${session.user.name}`;
+      renderTeacherDashboard();
+    } else {
+      sub.textContent = `Student: ${session.user.name}`;
+      renderStudentDashboard(session.user.id);
+    }
+  }
+
+  // ==================== LOGIN & FORGOT PASSWORD ====================
+  function renderLoginView(showForgot = false) {
+    const el = document.getElementById("appContent");
+    if (!showForgot) {
+      el.innerHTML = `
+        <div class="space-y-4 mt-2">
+          <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-4">
+            <h2 class="font-bold text-indigo-950 text-base">Sign In</h2>
+            <p class="text-xs text-indigo-700 mt-0.5">Super Admin, Teacher, ya Student ID/Phone se login karein</p>
+          </div>
+          <form onsubmit="handleLogin(event)" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Phone Number / Admin ID</label>
+              <input id="loginPhone" type="text" required placeholder="e.g. 9876543210 ya admin"
+                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Password</label>
+              <input id="loginPass" type="password" required placeholder="••••••••"
+                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+            <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl text-sm">
+              Login
+            </button>
+          </form>
+          <div class="text-center pt-1">
+            <button onclick="renderLoginView(true)" class="text-xs font-semibold text-indigo-600 hover:underline">
+              Forgot Password? Reset karein
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      el.innerHTML = `
+        <div class="space-y-4 mt-2">
+          <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <h2 class="font-bold text-amber-950 text-base">Reset Password</h2>
+            <p class="text-xs text-amber-800 mt-0.5">Registered phone number daal kar naya password set karein</p>
+          </div>
+          <form onsubmit="handleForgotPassword(event)" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Registered Phone Number</label>
+              <input id="fpPhone" type="text" required placeholder="10-digit mobile number"
+                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">New Password</label>
+              <input id="fpNewPass" type="text" required placeholder="Naya password likhein"
+                class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm" />
+            </div>
+            <button type="submit" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 rounded-xl text-sm">
+              Update Password
+            </button>
+          </form>
+          <button onclick="renderLoginView(false)" class="w-full text-xs font-semibold text-gray-600 py-2">
+            ← Back to Login
+          </button>
+        </div>
+      `;
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    try {
+      const phone = document.getElementById("loginPhone").value.trim();
+      const password = document.getElementById("loginPass").value.trim();
+      const data = await api("/login", "POST", { phone, password });
+      setSession({ role: data.role, user: data.user });
+      showToast(`Welcome, ${data.user.name}!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleForgotPassword(e) {
+    e.preventDefault();
+    try {
+      const phone = document.getElementById("fpPhone").value.trim();
+      const new_password = document.getElementById("fpNewPass").value.trim();
+      await api("/forgot-password", "POST", { phone, new_password });
+      showToast("Password update ho gaya! Ab login karein.");
+      renderLoginView(false);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  // ==================== SUPER ADMIN DASHBOARD ====================
+  async function renderAdminDashboard() {
+    const el = document.getElementById("appContent");
+    el.innerHTML = `<p class="text-sm text-gray-500 py-8 text-center">Loading Admin Data...</p>`;
+    try {
+      const data = await api("/admin/overview");
+      adminCache = { teachers: data.teachers || [], students: data.students || [] };
+      const totalDue = adminCache.students.reduce((s, st) => s + Number(st.due_amount || 0), 0);
+
+      el.innerHTML = `
+        <div class="space-y-4">
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="bg-indigo-50 border border-indigo-100 rounded-xl p-3">
+              <p class="text-[11px] text-indigo-700 font-medium">Teachers</p>
+              <p class="text-xl font-bold text-indigo-950">${adminCache.teachers.length}</p>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3">
+              <p class="text-[11px] text-emerald-700 font-medium">Students</p>
+              <p class="text-xl font-bold text-emerald-950">${adminCache.students.length}</p>
+            </div>
+            <div class="bg-rose-50 border border-rose-100 rounded-xl p-3">
+              <p class="text-[11px] text-rose-700 font-medium">Total Due</p>
+              <p class="text-lg font-bold text-rose-950">₹${totalDue}</p>
+            </div>
+          </div>
+
+          <div class="bg-gray-50 border border-gray-200 rounded-2xl p-3.5 space-y-2.5">
+            <h3 class="font-bold text-sm text-gray-800">+ Add New Teacher</h3>
+            <form onsubmit="handleAddTeacher(event)" class="grid grid-cols-2 gap-2">
+              <input id="tName" type="text" required placeholder="Teacher Name" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="tSubject" type="text" placeholder="Subject (e.g. Maths)" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="tPhone" type="text" required placeholder="Phone (Login ID)" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="tPass" type="text" required placeholder="Password" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <button type="submit" class="col-span-2 bg-indigo-600 text-white font-semibold py-2 rounded-lg text-xs">
+                Save Teacher
+              </button>
+            </form>
+          </div>
+
+          <div id="adminTeacherDrilldown"></div>
+
+          <div>
+            <h3 class="font-bold text-sm text-gray-800 mb-2">Teachers Directory (Click to view students)</h3>
+            <div class="space-y-2">
+              ${adminCache.teachers.length === 0
+                ? `<p class="text-xs text-gray-500">Koi teacher add nahi hai abhi.</p>`
+                : adminCache.teachers.map(t => {
+                    const count = adminCache.students.filter(s => s.teacher_id === t.id).length;
+                    return `
+                      <div class="border border-gray-200 rounded-xl p-3 bg-white flex items-center justify-between gap-2">
+                        <div onclick="openAdminTeacherStudents(${t.id})" class="cursor-pointer flex-1">
+                          <div class="flex items-center gap-2">
+                            <span class="font-bold text-sm text-gray-900">${t.name}</span>
+                            <span class="text-[11px] bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full font-semibold">${count} Students</span>
+                          </div>
+                          <p class="text-xs text-gray-600 mt-1">
+                            ID/Phone: <strong class="text-gray-900">${t.phone}</strong> • Pass: <strong class="text-rose-700">${t.password}</strong>
+                          </p>
+                          <p class="text-[11px] text-gray-400">${t.subject || "All Subjects"}</p>
+                        </div>
+                        <button onclick="handleDeleteTeacher(${t.id})" class="text-xs bg-red-50 text-red-600 hover:bg-red-100 px-2.5 py-1.5 rounded-lg font-semibold">
+                          Delete
+                        </button>
+                      </div>
+                    `;
+                  }).join("")}
+            </div>
+          </div>
+
+          <div class="pt-2">
+            <h3 class="font-bold text-sm text-gray-800 mb-2">All Students Credentials & Dues</h3>
+            <div class="space-y-2">
+              ${adminCache.students.map(s => {
+                const tObj = adminCache.teachers.find(t => t.id === s.teacher_id);
+                return `
+                  <div class="border border-gray-200 rounded-xl p-2.5 bg-gray-50 text-xs flex justify-between items-center">
+                    <div>
+                      <p class="font-bold text-gray-900">${s.name} <span class="font-normal text-gray-500">(${s.student_class || "Class"})</span></p>
+                      <p class="text-gray-600">Teacher: <strong>${tObj ? tObj.name : "-"}</strong></p>
+                      <p class="text-gray-700 mt-0.5">ID: <strong>${s.phone}</strong> | Pass: <strong class="text-rose-700">${s.password}</strong></p>
+                    </div>
+                    <div class="text-right">
+                      <span class="inline-block px-2 py-1 rounded-lg font-bold ${s.due_amount > 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">
+                        Due: ₹${s.due_amount}
+                      </span>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function openAdminTeacherStudents(teacherId) {
+    const teacher = adminCache.teachers.find(t => t.id === teacherId);
+    const list = adminCache.students.filter(s => s.teacher_id === teacherId);
+    const box = document.getElementById("adminTeacherDrilldown");
+    box.innerHTML = `
+      <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 space-y-2">
+        <div class="flex justify-between items-center">
+          <h4 class="font-bold text-sm text-indigo-950">${teacher ? teacher.name : "Teacher"}'s Students (${list.length})</h4>
+          <button onclick="document.getElementById('adminTeacherDrilldown').innerHTML=''" class="text-xs text-indigo-700 font-semibold">Close</button>
+        </div>
+        ${list.length === 0
+          ? `<p class="text-xs text-indigo-800">Is teacher ke paas abhi koi student nahi hai.</p>`
+          : list.map(s => `
+              <div class="bg-white rounded-xl p-2.5 border border-indigo-100 text-xs flex justify-between items-center">
+                <div>
+                  <p class="font-bold text-gray-900">${s.name}</p>
+                  <p class="text-gray-600">ID: <strong>${s.phone}</strong> • Pass: <strong class="text-rose-700">${s.password}</strong></p>
+                </div>
+                <span class="font-bold ${s.due_amount > 0 ? "text-red-600" : "text-emerald-600"}">Due: ₹${s.due_amount}</span>
+              </div>
+            `).join("")}
+      </div>
+    `;
+  }
+
+  async function handleAddTeacher(e) {
+    e.preventDefault();
+    try {
+      await api("/admin/add-teacher", "POST", {
+        name: document.getElementById("tName").value.trim(),
+        subject: document.getElementById("tSubject").value.trim(),
+        phone: document.getElementById("tPhone").value.trim(),
+        password: document.getElementById("tPass").value.trim(),
+      });
+      showToast("Teacher add ho gaya!");
+      renderAdminDashboard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleDeleteTeacher(teacher_id) {
+    if (!confirm("Kya aap is teacher aur unke students ka data delete karna chahte hain?")) return;
+    try {
+      await api("/admin/delete-teacher", "POST", { teacher_id });
+      showToast("Teacher delete ho gaya.");
+      renderAdminDashboard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  // ==================== TEACHER DASHBOARD ====================
+  async function renderTeacherDashboard() {
+    const el = document.getElementById("appContent");
+    el.innerHTML = `<p class="text-sm text-gray-500 py-8 text-center">Loading Your Students...</p>`;
+    try {
+      const data = await api(`/teacher/students?teacher_id=${session.user.id}`);
+      teacherStudentsCache = data.students || [];
+      const totalDue = teacherStudentsCache.reduce((sum, s) => sum + Number(s.due_amount || 0), 0);
+      const today = new Date().toISOString().slice(0, 10);
+
+      el.innerHTML = `
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-indigo-50 border border-indigo-100 rounded-xl p-3">
+              <p class="text-xs text-indigo-700">My Students</p>
+              <p class="text-2xl font-bold text-indigo-950">${teacherStudentsCache.length}</p>
+            </div>
+            <div class="bg-rose-50 border border-rose-100 rounded-xl p-3">
+              <p class="text-xs text-rose-700">Total Pending Fee</p>
+              <p class="text-2xl font-bold text-rose-950">₹${totalDue}</p>
+            </div>
+          </div>
+
+          <form onsubmit="handlePostNotice(event)" class="flex gap-2">
+            <input id="noticeInput" type="text" required placeholder="Class notice / holiday message bhejein..."
+              class="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-xs" />
+            <button type="submit" class="bg-amber-600 text-white font-semibold px-3 py-2 rounded-xl text-xs">Post</button>
+          </form>
+
+          <details class="bg-gray-50 border border-gray-200 rounded-2xl p-3">
+            <summary class="font-bold text-xs text-indigo-700 cursor-pointer">+ Add New Student</summary>
+            <form onsubmit="handleAddStudent(event)" class="grid grid-cols-2 gap-2 mt-3">
+              <input id="sName" type="text" required placeholder="Student Name" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="sClass" type="text" placeholder="Class / Batch" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="sPhone" type="text" required placeholder="Phone (Login ID)" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="sPass" type="text" required placeholder="Password" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="sMonthly" type="number" placeholder="Monthly Fee (₹)" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <input id="sTotalFee" type="number" required placeholder="Total Payable Fee (₹)" class="border rounded-lg px-2.5 py-2 text-xs bg-white" />
+              <button type="submit" class="col-span-2 bg-indigo-600 text-white font-semibold py-2 rounded-lg text-xs">
+                Add Student
+              </button>
+            </form>
+          </details>
+
+          <div id="teacherStudentDetailBox"></div>
+
+          <div>
+            <h3 class="font-bold text-sm text-gray-800 mb-2">Students List (Click name for full details)</h3>
+            <div class="space-y-2.5">
+              ${teacherStudentsCache.length === 0
+                ? `<p class="text-xs text-gray-500">Abhi koi student add nahi kiya gaya hai.</p>`
+                : teacherStudentsCache.map(s => {
+                    const waMsg = encodeURIComponent(`Namaste ${s.name}, aapki tuition fee ₹${s.due_amount} baki hai. Kripya jald jama karein.`);
+                    return `
+                      <div class="border border-gray-200 rounded-2xl p-3 bg-white space-y-2.5">
+                        <div class="flex items-start justify-between gap-2">
+                          <div onclick="openTeacherStudentDetail(${s.id})" class="cursor-pointer flex-1">
+                            <p class="font-bold text-sm text-gray-900 underline decoration-indigo-300">${s.name}</p>
+                            <p class="text-[11px] text-gray-500">${s.student_class || "Batch"} • ${s.phone}</p>
+                          </div>
+                          <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${
+                            s.due_amount > 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"
+                          }">
+                            Baki: ₹${s.due_amount}
+                          </span>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-gray-100">
+                          <button onclick="quickAttendance(${s.id}, '${today}', 'Present')"
+                            class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                            P (Today)
+                          </button>
+                          <button onclick="quickAttendance(${s.id}, '${today}', 'Absent')"
+                            class="bg-amber-50 text-amber-700 hover:bg-amber-100 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                            A (Today)
+                          </button>
+                          <a href="https://wa.me/91${s.phone.replace(/\D/g,'').slice(-10)}?text=${waMsg}" target="_blank"
+                            class="bg-green-50 text-green-700 hover:bg-green-100 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                            Reminder
+                          </a>
+                          <button onclick="openTeacherStudentDetail(${s.id})"
+                            class="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                            Fee / Log
+                          </button>
+                          <button onclick="handleDeleteStudent(${s.id})"
+                            class="ml-auto bg-red-50 text-red-600 hover:bg-red-100 text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function openTeacherStudentDetail(studentId) {
+    const box = document.getElementById("teacherStudentDetailBox");
+    box.innerHTML = `<div class="bg-indigo-50 p-3 rounded-xl text-xs text-indigo-800">Loading student ledger...</div>`;
+    try {
+      const data = await api(`/student/details?student_id=${studentId}`);
+      const s = data.student;
+      const today = new Date().toISOString().slice(0, 10);
+      const currentMonth = new Date().toISOString().slice(0, 7);
+
+      box.innerHTML = `
+        <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 space-y-3">
+          <div class="flex justify-between items-center">
+            <div>
+              <h4 class="font-bold text-sm text-indigo-950">${s.name} — Full Record</h4>
+              <p class="text-[11px] text-indigo-700">Total Fee: ₹${s.total_fee} • Paid: ₹${s.total_paid}</p>
+            </div>
+            <button onclick="document.getElementById('teacherStudentDetailBox').innerHTML=''" class="text-xs font-bold text-indigo-800">✕ Close</button>
+          </div>
+
+          <div class="rounded-xl p-3 text-center ${s.due_amount > 0 ? "bg-red-600 text-white" : "bg-emerald-600 text-white"}">
+            <p class="text-xs opacity-90">Ab Tak Baki Paisa (Remaining Due)</p>
+            <p class="text-2xl font-extrabold">₹${s.due_amount}</p>
+          </div>
+
+          <form onsubmit="handleTeacherFeeUpdate(event, ${s.id})" class="bg-white rounded-xl p-2.5 space-y-2 border border-indigo-100">
+            <p class="text-xs font-bold text-gray-800">Fee Payment / Balance Update</p>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="feeMonth" type="text" value="${currentMonth}" required placeholder="Month (e.g. 2026-12)" class="border rounded-lg px-2 py-1.5 text-xs" />
+              <input id="feeDate" type="date" value="${today}" required class="border rounded-lg px-2 py-1.5 text-xs" />
+              <input id="feePaid" type="number" min="0" step="any" placeholder="Amount Paid Now (₹)" class="border rounded-lg px-2 py-1.5 text-xs" />
+              <input id="feeAddTotal" type="number" min="0" step="any" placeholder="+ Add to Total Fee (₹)" class="border rounded-lg px-2 py-1.5 text-xs" />
+            </div>
+            <input id="feeNote" type="text" placeholder="Note (e.g. Partial payment)" class="w-full border rounded-lg px-2 py-1.5 text-xs" />
+            <button type="submit" class="w-full bg-emerald-600 text-white font-semibold py-1.5 rounded-lg text-xs">
+              Save Fee & Recalculate Due
+            </button>
+          </form>
+
+          <div class="bg-white rounded-xl p-2.5 border border-indigo-100">
+            <p class="text-xs font-bold text-gray-800 mb-1.5">Fee History (Month-wise)</p>
+            ${data.fees.length === 0
+              ? `<p class="text-[11px] text-gray-500">Koi payment record nahi hai.</p>`
+              : data.fees.map(f => `
+                  <div class="flex justify-between text-xs py-1 border-b border-gray-100 last:border-0">
+                    <span><strong>${f.month}</strong> (${f.payment_date}) ${f.note ? "• " + f.note : ""}</span>
+                    <span class="font-bold text-emerald-700">+₹${f.amount_paid}</span>
+                  </div>
+                `).join("")}
+          </div>
+
+          <div class="bg-white rounded-xl p-2.5 border border-indigo-100">
+            <p class="text-xs font-bold text-gray-800 mb-1.5">Attendance History</p>
+            ${data.attendance.length === 0
+              ? `<p class="text-[11px] text-gray-500">Koi attendance record nahi hai.</p>`
+              : `<div class="flex flex-wrap gap-1.5">
+                  ${data.attendance.map(a => `
+                    <span class="text-[11px] px-2 py-1 rounded-lg font-semibold ${
+                      a.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                    }">${a.date}: ${a.status}</span>
+                  `).join("")}
+                </div>`}
+          </div>
+        </div>
+      `;
+      box.scrollIntoView({ behavior: "smooth" });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleAddStudent(e) {
+    e.preventDefault();
+    try {
+      await api("/teacher/add-student", "POST", {
+        teacher_id: session.user.id,
+        name: document.getElementById("sName").value.trim(),
+        student_class: document.getElementById("sClass").value.trim(),
+        phone: document.getElementById("sPhone").value.trim(),
+        password: document.getElementById("sPass").value.trim(),
+        monthly_fee: Number(document.getElementById("sMonthly").value || 0),
+        total_fee: Number(document.getElementById("sTotalFee").value || 0),
+      });
+      showToast("Student add ho gaya!");
+      renderTeacherDashboard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleDeleteStudent(student_id) {
+    if (!confirm("Kya aap is student ko delete karna chahte hain? Unka attendance aur fee record bhi hat jayega.")) return;
+    try {
+      await api("/teacher/delete-student", "POST", { student_id });
+      showToast("Student delete ho gaya.");
+      renderTeacherDashboard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function quickAttendance(student_id, date, status) {
+    try {
+      await api("/teacher/attendance", "POST", {
+        student_id,
+        teacher_id: session.user.id,
+        date,
+        status,
+      });
+      showToast(`Marked ${status} for ${date}`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handleTeacherFeeUpdate(e, student_id) {
+    e.preventDefault();
+    try {
+      await api("/teacher/add-fee", "POST", {
+        student_id,
+        teacher_id: session.user.id,
+        month: document.getElementById("feeMonth").value.trim(),
+        payment_date: document.getElementById("feeDate").value,
+        amount_paid: Number(document.getElementById("feePaid").value || 0),
+        add_to_total_fee: Number(document.getElementById("feeAddTotal").value || 0),
+        note: document.getElementById("feeNote").value.trim(),
+      });
+      showToast("Fee update ho gaya!");
+      await renderTeacherDashboard();
+      await openTeacherStudentDetail(student_id);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function handlePostNotice(e) {
+    e.preventDefault();
+    try {
+      const message = document.getElementById("noticeInput").value.trim();
+      await api("/teacher/notice", "POST", { teacher_id: session.user.id, message });
+      document.getElementById("noticeInput").value = "";
+      showToast("Notice post ho gaya!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  // ==================== STUDENT DASHBOARD ====================
+  async function renderStudentDashboard(studentId) {
+    const el = document.getElementById("appContent");
+    el.innerHTML = `<p class="text-sm text-gray-500 py-8 text-center">Loading Your Profile...</p>`;
+    try {
+      const data = await api(`/student/details?student_id=${studentId}`);
+      const s = data.student;
+
+      el.innerHTML = `
+        <div class="space-y-4">
+          <div class="rounded-2xl p-4 text-center shadow-sm ${
+            s.due_amount > 0
+              ? "bg-red-600 text-white"
+              : "bg-emerald-600 text-white"
+          }">
+            <p class="text-xs uppercase tracking-wider opacity-90">Aapka Baki Fee Balance</p>
+            <p class="text-3xl font-extrabold mt-1">₹${s.due_amount}</p>
+            <p class="text-xs mt-1 opacity-90">Total Fee: ₹${s.total_fee} • Jama Kiya: ₹${s.total_paid}</p>
+          </div>
+
+          ${(data.notices || []).length > 0 ? `
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-1">
+              <p class="text-xs font-bold text-amber-900">Teacher Notice</p>
+              ${data.notices.map(n => `<p class="text-xs text-amber-800">• ${n.message}</p>`).join("")}
+            </div>
+          ` : ""}
+
+          <div class="bg-white border border-gray-200 rounded-2xl p-3.5">
+            <h3 class="font-bold text-sm text-gray-800 mb-2">Fee Payment History (Mahine Wise)</h3>
+            ${data.fees.length === 0
+              ? `<p class="text-xs text-gray-500">Abhi tak koi fee jama nahi dikh rahi.</p>`
+              : `<div class="space-y-2">
+                  ${data.fees.map(f => `
+                    <div class="flex justify-between items-center text-xs border-b border-gray-100 pb-2 last:border-0 last:pb-0">
+                      <div>
+                        <p class="font-bold text-gray-900">Month: ${f.month}</p>
+                        <p class="text-gray-500">Date: ${f.payment_date} ${f.note ? "• " + f.note : ""}</p>
+                      </div>
+                      <span class="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">+₹${f.amount_paid}</span>
+                    </div>
+                  `).join("")}
+                </div>`}
+          </div>
+
+          <div class="bg-white border border-gray-200 rounded-2xl p-3.5">
+            <h3 class="font-bold text-sm text-gray-800 mb-2">Tuition Attendance Log</h3>
+            ${data.attendance.length === 0
+              ? `<p class="text-xs text-gray-500">Abhi attendance record nahi hai.</p>`
+              : `<div class="flex flex-wrap gap-2">
+                  ${data.attendance.map(a => `
+                    <span class="text-xs px-2.5 py-1 rounded-xl font-semibold ${
+                      a.status === "Present" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                    }">${a.date} — ${a.status}</span>
+                  `).join("")}
+                </div>`}
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  render();
+</script>
+</body>
+</html>
